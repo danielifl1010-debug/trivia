@@ -32,7 +32,7 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
   app.get('/host', page('host.html'));
   app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
 
-  // ---------- חיבור טלפוני לימות המשיח (מצב שקט - קליטת מקשים בלבד ללא TTS) ----------
+  // ---------- חיבור טלפוני לימות המשיח (חידון יחיד באוויר - כניסה ישירה לשאלות) ----------
   const yemotCalls = new Map();
 
   app.all('/api/yemot', async (req, res) => {
@@ -49,33 +49,25 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
 
       let session = yemotCalls.get(callId);
 
-      // שלב א: המתנה לבחירת מספר חידון (1-9) ללא השמעת טקסט
+      // תחילת שיחה: טעינה אוטומטית של החידון היחיד באוויר והמתנה לתשובה לשאלה 1
       if (!session) {
         const list = await store.list();
         if (!list || list.length === 0) {
           return res.send('go_to_folder=hangup');
         }
-        const quizzes = list.slice(0, 9);
-        yemotCalls.set(callId, { stage: 'select', quizzes });
-        return res.send('read=None=choice,no,1,1,15,Number,no,no');
-      }
-
-      // שלב ב: טעינת החידון שנבחר או בדיקת תשובה לשאלה נוכחית
-      if (session.stage === 'select') {
-        const idx = parseInt(data.choice, 10) - 1;
-        const selected = session.quizzes[idx];
-        if (!selected) {
-          return res.send('read=None=choice,no,1,1,15,Number,no,no');
-        }
-        const fullQuiz = await store.get(selected.id || selected._id);
+        const activeQuizMeta = list[0];
+        const fullQuiz = await store.get(activeQuizMeta.id || activeQuizMeta._id);
         const questions = (fullQuiz && fullQuiz.questions) || [];
         if (questions.length === 0) {
-          yemotCalls.delete(callId);
           return res.send('go_to_folder=hangup');
         }
-        session = { stage: 'play', questions, step: 0, score: 0 };
+        session = { questions, step: 0, score: 0 };
         yemotCalls.set(callId, session);
-      } else if (session.stage === 'play' && data.answer) {
+        return res.send('read=None=answer,no,1,1,30,Number,no,no');
+      }
+
+      // קליטת תשובה לשאלה הנוכחית ומעבר לשאלה הבאה
+      if (data.answer) {
         const prevQ = session.questions[session.step];
         const correctIdx = prevQ.correctIndex ?? prevQ.correct ?? prevQ.answerIndex ?? prevQ.correctOption;
         const userChoiceIdx = parseInt(data.answer, 10) - 1;
@@ -88,14 +80,14 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
         session.step += 1;
       }
 
-      // שלב ג: סיום החידון - הקראת הציון בספרות (n-) וניתוק
+      // סיום החידון - הקראת הציון הסופי בספרות וניתוק
       if (session.step >= session.questions.length) {
         const finalScore = session.score;
         yemotCalls.delete(callId);
         return res.send(`id_list_message=n-${finalScore}&go_to_folder=hangup`);
       }
 
-      // שלב ד: המתנה שקטה להקשת תשובה לשאלה הנוכחית (1-4)
+      // המתנה להקשת תשובה לשאלה הבאה
       return res.send('read=None=answer,no,1,1,30,Number,no,no');
     } catch (e) {
       log.error('Yemot API Error:', e);
