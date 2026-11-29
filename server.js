@@ -32,7 +32,7 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
   app.get('/host', page('host.html'));
   app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
 
-  // ---------- חיבור טלפוני לימות המשיח (חידון יחיד באוויר - כניסה ישירה לשאלות) ----------
+  // ---------- חיבור טלפוני לימות המשיח (חידון יחיד באוויר - השמעת קובץ 000 מקומי) ----------
   const yemotCalls = new Map();
 
   app.all('/api/yemot', async (req, res) => {
@@ -63,7 +63,7 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
         }
         session = { questions, step: 0, score: 0 };
         yemotCalls.set(callId, session);
-        return res.send('read=None=answer,no,1,1,30,Number,no,no');
+        return res.send('read=f-000=answer,no,1,1,30,Number,no,no');
       }
 
       // קליטת תשובה לשאלה הנוכחית ומעבר לשאלה הבאה
@@ -88,7 +88,7 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
       }
 
       // המתנה להקשת תשובה לשאלה הבאה
-      return res.send('read=None=answer,no,1,1,30,Number,no,no');
+      return res.send('read=f-000=answer,no,1,1,30,Number,no,no');
     } catch (e) {
       log.error('Yemot API Error:', e);
       return res.send('go_to_folder=hangup');
