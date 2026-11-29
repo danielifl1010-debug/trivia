@@ -1,7 +1,6 @@
 // שרת משחק הטריוויה
 const express = require('express');
 const http = require('http');
-const https = require('https');
 const path = require('path');
 const QRCode = require('qrcode');
 const { Server } = require('socket.io');
@@ -33,67 +32,15 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
   app.get('/host', page('host.html'));
   app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
 
-  // ---------- המרת טקסט לקובץ שמע MP3 חינמי עבור ימות המשיח ----------
-  const fetchTtsBuffer = text => new Promise((resolve, reject) => {
-    const url = `https://translate.google.com/translate_tts?ie=UTF-8&tl=iw&client=tw-ob&q=${encodeURIComponent(text)}`;
-    https.get(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, r => {
-      if (r.statusCode !== 200) return reject(new Error('TTS status ' + r.statusCode));
-      const chunks = [];
-      r.on('data', c => chunks.push(c));
-      r.on('end', () => resolve(Buffer.concat(chunks)));
-    }).on('error', reject);
-  });
-
-  const splitTtsChunks = (text, maxLen = 170) => {
-    const words = String(text || '').split(/\s+/);
-    const chunks = [];
-    let current = '';
-    for (const w of words) {
-      if ((current + ' ' + w).trim().length > maxLen) {
-        if (current) chunks.push(current.trim());
-        current = w;
-      } else {
-        current = (current + ' ' + w).trim();
-      }
-    }
-    if (current) chunks.push(current.trim());
-    return chunks;
-  };
-
-  app.get('/api/tts/:encodedText.mp3', async (req, res) => {
-    try {
-      const text = String(req.params.encodedText || '').trim();
-      if (!text) return res.status(400).end();
-      const parts = splitTtsChunks(text);
-      const buffers = [];
-      for (const part of parts) {
-        buffers.push(await fetchTtsBuffer(part));
-      }
-      res.setHeader('Content-Type', 'audio/mpeg');
-      res.send(Buffer.concat(buffers));
-    } catch (e) {
-      log.error('TTS Error:', e);
-      res.status(500).end();
-    }
-  });
-
-  // ---------- חיבור טלפוני לימות המשיח (ללא צורך ביחידות TTS) ----------
+  // ---------- חיבור טלפוני לימות המשיח (מצב שקט - קליטת מקשים בלבד ללא TTS) ----------
   const yemotCalls = new Map();
-  const cleanYemot = str => String(str || '').replace(/[=&,"/?#\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
-  const buildAudioUrl = (req, text) => {
-    const host = req.get('host');
-    const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-    return `${proto}://${host}/api/tts/${encodeURIComponent(cleanYemot(text))}.mp3`;
-  };
 
   app.all('/api/yemot', async (req, res) => {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     try {
       const data = { ...req.query, ...req.body };
       const callId = data.ApiCallId;
-      if (!callId) {
-        return res.send(`id_list_message=f-${buildAudioUrl(req, 'שגיאה בזיהוי השיחה')}&go_to_folder=hangup`);
-      }
+      if (!callId) return res.send('go_to_folder=hangup');
 
       if (data.ApiHangup === 'yes') {
         yemotCalls.delete(callId);
@@ -102,38 +49,33 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
 
       let session = yemotCalls.get(callId);
 
-      // שלב א: הצגת רשימת החידונים השמורים לבחירת המתקשר
+      // שלב א: המתנה לבחירת מספר חידון (1-9) ללא השמעת טקסט
       if (!session) {
         const list = await store.list();
         if (!list || list.length === 0) {
-          return res.send(`id_list_message=f-${buildAudioUrl(req, 'אין כרגע חידונים זמינים במערכת')}&go_to_folder=hangup`);
+          return res.send('go_to_folder=hangup');
         }
         const quizzes = list.slice(0, 9);
         yemotCalls.set(callId, { stage: 'select', quizzes });
-
-        const menu = quizzes.map((q, i) => `לחידון ${cleanYemot(q.title || q.name || 'ללא שם')} הקישו ${i + 1}`).join('. ');
-        const audioUrl = buildAudioUrl(req, `ברוכים הבאים לטריוויה. ${menu}`);
-        return res.send(`read=f-${audioUrl}=choice,no,1,1,7,Number,no,no`);
+        return res.send('read=None=choice,no,1,1,15,Number,no,no');
       }
 
-      // שלב ב: טעינת החידון שנבחר
+      // שלב ב: טעינת החידון שנבחר או בדיקת תשובה לשאלה נוכחית
       if (session.stage === 'select') {
         const idx = parseInt(data.choice, 10) - 1;
         const selected = session.quizzes[idx];
         if (!selected) {
-          const retryUrl = buildAudioUrl(req, 'בחירה לא תקינה, אנא הקישו שוב את מספר החידון');
-          return res.send(`read=f-${retryUrl}=choice,no,1,1,7,Number,no,no`);
+          return res.send('read=None=choice,no,1,1,15,Number,no,no');
         }
         const fullQuiz = await store.get(selected.id || selected._id);
         const questions = (fullQuiz && fullQuiz.questions) || [];
         if (questions.length === 0) {
           yemotCalls.delete(callId);
-          return res.send(`id_list_message=f-${buildAudioUrl(req, 'בחידון זה אין שאלות')}&go_to_folder=hangup`);
+          return res.send('go_to_folder=hangup');
         }
         session = { stage: 'play', questions, step: 0, score: 0 };
         yemotCalls.set(callId, session);
       } else if (session.stage === 'play' && data.answer) {
-        // בדיקת התשובה לשאלה הקודמת
         const prevQ = session.questions[session.step];
         const correctIdx = prevQ.correctIndex ?? prevQ.correct ?? prevQ.answerIndex ?? prevQ.correctOption;
         const userChoiceIdx = parseInt(data.answer, 10) - 1;
@@ -142,38 +84,22 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
 
         if (isCorrect) {
           session.score += 10;
-          session.lastFeedback = 'תשובה נכונה! ';
-        } else {
-          session.lastFeedback = 'טעות. ';
         }
         session.step += 1;
       }
 
-      // שלב ג: סיום החידון
+      // שלב ג: סיום החידון - הקראת הציון בספרות (n-) וניתוק
       if (session.step >= session.questions.length) {
         const finalScore = session.score;
-        const feedback = session.lastFeedback || '';
         yemotCalls.delete(callId);
-        const endUrl = buildAudioUrl(req, `${feedback}המשחק הסתיים, צברת ${finalScore} נקודות מתוך ${session.questions.length * 10}`);
-        return res.send(`id_list_message=f-${endUrl}&go_to_folder=hangup`);
+        return res.send(`id_list_message=n-${finalScore}&go_to_folder=hangup`);
       }
 
-      // שלב ד: הקראת השאלה הבאה ואפשרויות התשובה
-      const q = session.questions[session.step];
-      const qText = cleanYemot(q.text || q.question || q.title);
-      const rawOptions = q.options || q.answers || q.choices || [];
-      const optionsText = rawOptions.map((opt, i) => {
-        const optLabel = typeof opt === 'object' ? (opt.text || opt.label || '') : opt;
-        return `ל${cleanYemot(optLabel)} הקישו ${i + 1}`;
-      }).join('. ');
-
-      const feedback = session.lastFeedback || '';
-      session.lastFeedback = '';
-      const promptUrl = buildAudioUrl(req, `${feedback}שאלה ${session.step + 1}: ${qText}. ${optionsText}`);
-      return res.send(`read=f-${promptUrl}=answer,no,1,1,7,Number,no,no`);
+      // שלב ד: המתנה שקטה להקשת תשובה לשאלה הנוכחית (1-4)
+      return res.send('read=None=answer,no,1,1,30,Number,no,no');
     } catch (e) {
       log.error('Yemot API Error:', e);
-      return res.send(`id_list_message=f-${buildAudioUrl(req, 'אירעה שגיאה במערכת')}&go_to_folder=hangup`);
+      return res.send('go_to_folder=hangup');
     }
   });
 
