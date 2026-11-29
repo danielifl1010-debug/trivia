@@ -178,8 +178,8 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
         yemotCalls.set(callId, sess);
         syncHostPlayers(room);
 
-        // משמיע פעם אחת את קובץ 000 שהעלית וממתין להקשת ספרה (1-4)
-        return res.send('read=f-000=ans_0,no,1,1,45,Number,no,no');
+        // קליטה מיידית בלחיצת ספרה אחת (yes בסוף = בלי בקשת אישור)
+        return res.send('read=f-000=ans_0,no,1,1,45,Number,no,yes');
       }
 
       // בדיקה אם התקבלה ספרה מהמתקשר
@@ -217,8 +217,8 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
         return res.send(`id_list_message=n-${finalScore}&go_to_folder=hangup`);
       }
 
-      // המשך המתנה שקטה להקשה הבאה (ללא השמעה חוזרת של 000)
-      return res.send(`read=None=ans_${sess.turn},no,1,1,45,Number,no,no`);
+      // המשך המתנה עם f-000 (ללא None שגורם לניתוק) וללא בקשת אישור (yes בסוף)
+      return res.send(`read=f-000=ans_${sess.turn},no,1,1,45,Number,no,yes`);
     } catch (e) {
       log.error('Yemot API Error:', e);
       return res.send('go_to_folder=hangup');
