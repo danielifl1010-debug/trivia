@@ -60,9 +60,9 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
     return chunks;
   };
 
-  app.get('/api/tts.mp3', async (req, res) => {
+  app.get('/api/tts/:encodedText.mp3', async (req, res) => {
     try {
-      const text = String(req.query.text || '').trim();
+      const text = String(req.params.encodedText || '').trim();
       if (!text) return res.status(400).end();
       const parts = splitTtsChunks(text);
       const buffers = [];
@@ -79,11 +79,11 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
 
   // ---------- חיבור טלפוני לימות המשיח (ללא צורך ביחידות TTS) ----------
   const yemotCalls = new Map();
-  const cleanYemot = str => String(str || '').replace(/[=&,"\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
+  const cleanYemot = str => String(str || '').replace(/[=&,"/?#\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
   const buildAudioUrl = (req, text) => {
     const host = req.get('host');
     const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-    return `${proto}://${host}/api/tts.mp3?text=${encodeURIComponent(cleanYemot(text))}`;
+    return `${proto}://${host}/api/tts/${encodeURIComponent(cleanYemot(text))}.mp3`;
   };
 
   app.all('/api/yemot', async (req, res) => {
