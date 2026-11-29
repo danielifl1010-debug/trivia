@@ -118,8 +118,8 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
     io.to(room.hostSocket).emit('answered', { answered, playerCount });
   };
 
-  // פקודת קליטה מלאה (14 פרמטרים) שמדלגת על בקשת אישור (No בסוף = לא לשאול לאישור)
-  const buildReadCmd = varName => `read=f-000=${varName},no,1,1,45,Number,no,no,*,,1,1,No,ok`;
+  // שילוב Digits + פורמט 14 פרמטרים עם No בפרמטר ה-13 מבטל לחלוטין הקראה ובקשת אישור
+  const buildReadCmd = varName => `read=f-000=${varName},no,1,1,45,Digits,no,no,*,,1,1,No,ok`;
 
   app.all('/api/yemot', (req, res) => {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
