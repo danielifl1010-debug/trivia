@@ -118,6 +118,9 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
     io.to(room.hostSocket).emit('answered', { answered, playerCount });
   };
 
+  // פקודת קליטה מלאה (14 פרמטרים) שמדלגת על בקשת אישור (No בסוף = לא לשאול לאישור)
+  const buildReadCmd = varName => `read=f-000=${varName},no,1,1,45,Number,no,no,*,,1,1,No,ok`;
+
   app.all('/api/yemot', (req, res) => {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     try {
@@ -178,8 +181,7 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
         yemotCalls.set(callId, sess);
         syncHostPlayers(room);
 
-        // קליטה מיידית בלחיצת ספרה אחת (yes בסוף = בלי בקשת אישור)
-        return res.send('read=f-000=ans_0,no,1,1,45,Number,no,yes');
+        return res.send(buildReadCmd('ans_0'));
       }
 
       // בדיקה אם התקבלה ספרה מהמתקשר
@@ -217,8 +219,7 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
         return res.send(`id_list_message=n-${finalScore}&go_to_folder=hangup`);
       }
 
-      // המשך המתנה עם f-000 (ללא None שגורם לניתוק) וללא בקשת אישור (yes בסוף)
-      return res.send(`read=f-000=ans_${sess.turn},no,1,1,45,Number,no,yes`);
+      return res.send(buildReadCmd(`ans_${sess.turn}`));
     } catch (e) {
       log.error('Yemot API Error:', e);
       return res.send('go_to_folder=hangup');
