@@ -118,8 +118,27 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
     io.to(room.hostSocket).emit('answered', { answered, playerCount });
   };
 
-  // שילוב Digits + פורמט 14 פרמטרים עם No בפרמטר ה-13 מבטל לחלוטין הקראה ובקשת אישור
-  const buildReadCmd = varName => `read=f-000=${varName},no,1,1,45,Digits,no,no,*,,1,1,No,ok`;
+  // פקודת read בפורמט הרשמי של מודול API בימות המשיח, לקליטת ספרה בודדת.
+  // read=<הודעה>=<ערך1>,<ערך2>,...,<ערך15>
+  //  1  שם המשתנה שיישלח לשרת (ייחודי בכל פעם: ans_0, ans_1...)
+  //  2  no  = לקבל הקשה חדשה גם אם המשתנה כבר קיים
+  //  3  1   = מקסימום ספרות
+  //  4  1   = מינימום ספרות
+  //  5  45  = שניות המתנה להקשה
+  //  6  No  = לא להשמיע למתקשר את מה שהוקש (לא Digits!)
+  //  7  yes = חסימת כוכבית
+  //  8  yes = חסימת אפס
+  //  9  (ריק) החלפת תווים
+  // 10  1234 = רק הספרות 1-4 מותרות; כל מקש אחר -> "בחירה לא חוקית" והקשה מחדש
+  // 11  (ריק) כמות השמעות השאלה לפני שהנתון נחשב ריק (ברירת מחדל)
+  // 12  Ok  = אם לא הוקש כלום עד סוף ההמתנה - ממשיכים לשרת (נשלח None) במקום להשמיע "לא הוקשה בחירה"
+  // 13  (ריק) טקסט שיישלח בנתון ריק (ברירת מחדל None)
+  // 14  (ריק) חסימת החלפת מקלדת (לא רלוונטי להקשת ספרות)
+  // 15  no  = ללא בקשת אישור על ההקשה
+  const buildReadCmd = varName => {
+    const params = [varName, 'no', '1', '1', '45', 'No', 'yes', 'yes', '', '1234', '', 'Ok', '', '', 'no'];
+    return `read=f-000=${params.join(',')}`;
+  };
 
   app.all('/api/yemot', (req, res) => {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
@@ -128,8 +147,8 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
       const callId = data.ApiCallId;
       if (!callId) return res.send('go_to_folder=hangup');
 
-      // טיפול בניתוק שיחה מצד המתקשר
-      if (data.ApiHangup === 'yes') {
+      // ניתוק שיחה מצד המתקשר (ימות שולחת hangup=yes; נשמר גם ApiHangup לתאימות)
+      if (data.hangup === 'yes' || data.ApiHangup === 'yes') {
         const sess = yemotCalls.get(callId);
         if (sess) {
           const room = game.rooms.get(sess.roomCode);
@@ -138,6 +157,7 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
             p.isPhone = false;
             p.leftAt = Date.now();
             syncHostPlayers(room);
+            syncHostAnswered(room);
           }
           yemotCalls.delete(callId);
         }
@@ -180,20 +200,22 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
         sess = { roomCode: room.code, playerKey, turn: 0 };
         yemotCalls.set(callId, sess);
         syncHostPlayers(room);
+        syncHostAnswered(room);
 
         return res.send(buildReadCmd('ans_0'));
       }
 
-      // בדיקה אם התקבלה ספרה מהמתקשר
+      // ימות מצרפת לכל בקשה את כל הערכים שנאספו עד כה, ולכן בודקים רק את המשתנה של התור הנוכחי.
+      // בכל פעם שהמשתנה הגיע (גם אם הערך ריק / None) מקדמים תור, כדי שה-read הבא
+      // ישתמש בשם חדש ולא ישלח אותו פרמטר פעמיים (וכך אין לופ).
       const varName = `ans_${sess.turn}`;
-      const pressed = data[varName];
-
-      if (pressed !== undefined && pressed !== '') {
-        const choice = parseInt(pressed, 10) - 1;
+      if (varName in data) {
+        const pressed = String(data[varName]).trim();
         const p = room.players.get(sess.playerKey);
 
         // רישום התשובה על המסך אם יש כרגע שאלה פעילה והשחקן טרם ענה עליה
-        if (p && room.state === 'question' && p.answer === null && choice >= 0 && choice <= 3) {
+        if (/^[1-4]$/.test(pressed) && p && room.state === 'question' && p.answer === null) {
+          const choice = parseInt(pressed, 10) - 1;
           const q = room.questions[room.index];
           if (q && q.options[choice] && q.options[choice].trim()) {
             const now = Date.now();
@@ -205,6 +227,8 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
                 p.score += p.lastPoints;
               }
               syncHostAnswered(room);
+              // אם כולם ענו - עוברים מיד לחשיפה
+              if (typeof game.maybeReveal === 'function') game.maybeReveal(room);
             }
           }
         }
