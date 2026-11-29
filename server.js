@@ -25,11 +25,102 @@ async function createApp(env = process.env, { store: givenStore, fetchImpl, log 
     next();
   });
   app.use(express.json({ limit: '15mb' }));
+  app.use(express.urlencoded({ extended: true }));
 
   const page = name => (req, res) => res.sendFile(path.join(__dirname, 'public', name));
   app.get('/play', page('play.html'));
   app.get('/host', page('host.html'));
   app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
+
+  // ---------- חיבור טלפוני לימות המשיח ----------
+  const yemotCalls = new Map();
+  const cleanYemot = str => String(str || '').replace(/[=&,"\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
+
+  app.all('/api/yemot', async (req, res) => {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    try {
+      const data = { ...req.query, ...req.body };
+      const callId = data.ApiCallId;
+      if (!callId) return res.send('id_list_message=t-שגיאה בזיהוי השיחה&go_to_folder=hangup');
+
+      if (data.ApiHangup === 'yes') {
+        yemotCalls.delete(callId);
+        return res.send('ok');
+      }
+
+      let session = yemotCalls.get(callId);
+
+      // שלב א: הצגת רשימת החידונים השמורים לבחירת המתקשר
+      if (!session) {
+        const list = await store.list();
+        if (!list || list.length === 0) {
+          return res.send('id_list_message=t-אין כרגע חידונים זמינים במערכת&go_to_folder=hangup');
+        }
+        const quizzes = list.slice(0, 9); // עד 9 חידונים לבחירה במקשים 1-9
+        yemotCalls.set(callId, { stage: 'select', quizzes });
+
+        const menu = quizzes.map((q, i) => `לחידון ${cleanYemot(q.title || q.name || 'ללא שם')} הקישו ${i + 1}`).join('. ');
+        return res.send(`read=t-ברוכים הבאים לטריוויה. ${menu}=choice,,1,1,7,Number,yes,no,*,,1.2,1,No,ok`);
+      }
+
+      // שלב ב: טעינת החידון שנבחר
+      if (session.stage === 'select') {
+        const idx = parseInt(data.choice, 10) - 1;
+        const selected = session.quizzes[idx];
+        if (!selected) {
+          return res.send('read=t-בחירה לא תקינה, אנא הקישו שוב את מספר החידון=choice,,1,1,7,Number,yes,no,*,,1.2,1,No,ok');
+        }
+        const fullQuiz = await store.get(selected.id || selected._id);
+        const questions = (fullQuiz && fullQuiz.questions) || [];
+        if (questions.length === 0) {
+          yemotCalls.delete(callId);
+          return res.send('id_list_message=t-בחידון זה אין שאלות&go_to_folder=hangup');
+        }
+        session = { stage: 'play', questions, step: 0, score: 0 };
+        yemotCalls.set(callId, session);
+      } else if (session.stage === 'play' && data.answer) {
+        // בדיקת התשובה לשאלה הקודמת (תומך במבנים הנפוצים של אובייקט שאלה)
+        const prevQ = session.questions[session.step];
+        const correctIdx = prevQ.correctIndex ?? prevQ.correct ?? prevQ.answerIndex ?? prevQ.correctOption;
+        const userChoiceIdx = parseInt(data.answer, 10) - 1;
+        const isCorrect = (typeof correctIdx === 'number' && userChoiceIdx === correctIdx) ||
+                          (String(data.answer) === String(prevQ.correctOption));
+
+        if (isCorrect) {
+          session.score += 10;
+          session.lastFeedback = 'תשובה נכונה! ';
+        } else {
+          session.lastFeedback = 'טעות. ';
+        }
+        session.step += 1;
+      }
+
+      // שלב ג: סיום החידון
+      if (session.step >= session.questions.length) {
+        const finalScore = session.score;
+        const feedback = session.lastFeedback || '';
+        yemotCalls.delete(callId);
+        return res.send(`id_list_message=t-${feedback}המשחק הסתיים, צברת ${finalScore} נקודות מתוך ${session.questions.length * 10}&go_to_folder=hangup`);
+      }
+
+      // שלב ד: הקראת השאלה הבאה ואפשרויות התשובה
+      const q = session.questions[session.step];
+      const qText = cleanYemot(q.text || q.question || q.title);
+      const rawOptions = q.options || q.answers || q.choices || [];
+      const optionsText = rawOptions.map((opt, i) => {
+        const optLabel = typeof opt === 'object' ? (opt.text || opt.label || '') : opt;
+        return `ל${cleanYemot(optLabel)} הקישו ${i + 1}`;
+      }).join('. ');
+
+      const feedback = session.lastFeedback || '';
+      session.lastFeedback = '';
+      const prompt = `${feedback}שאלה ${session.step + 1}: ${qText}. ${optionsText}`;
+      return res.send(`read=t-${prompt}=answer,,1,1,7,Number,yes,no,*,,1.2,1,No,ok`);
+    } catch (e) {
+      log.error('Yemot API Error:', e);
+      return res.send('id_list_message=t-אירעה שגיאה במערכת&go_to_folder=hangup');
+    }
+  });
 
   // ---------- API ----------
   const wrap = fn => (req, res) => Promise.resolve(fn(req, res)).catch(e => {
